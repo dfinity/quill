@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.8] - 2026-11-30
+
+- Fixed `neuron-manage --disburse-maturity-to` ignoring the subaccount of the destination account. Maturity was minted to the owner's default subaccount instead.
+
 ## [0.5.7] - 2026-11-25
 
 - Proposal display (`get-proposal-info`, `list-proposals`) now prints a prominent warning when a proposal's action is of a type this version of quill does not recognize. Previously the action was silently omitted.
