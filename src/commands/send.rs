@@ -5,7 +5,7 @@ use crate::lib::{
     signing::{Ingress, IngressWithRequestId},
     AnyhowResult, AuthInfo,
 };
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use candid::Principal;
 use clap::Parser;
 use ic_agent::agent::CallResponse;
@@ -42,6 +42,13 @@ pub async fn exec(opts: SendOpts, fetch_root_key: bool) -> AnyhowResult {
             send(&msg, &opts).await?;
         }
     } else if let Ok(vals) = serde_json::from_str::<Vec<IngressWithRequestId>>(&json) {
+        // Check every message before sending any, so a tampered file sends nothing.
+        for (i, tx) in vals.iter().enumerate() {
+            tx.ingress
+                .parse()
+                .and_then(|_| tx.validate_request_status())
+                .with_context(|| format!("Message {} of {}", i + 1, vals.len()))?;
+        }
         for tx in vals {
             submit_ingress_and_check_status(&tx, &opts, fetch_root_key).await?;
         }
@@ -82,6 +89,7 @@ async fn submit_ingress_and_check_status(
     opts: &SendOpts,
     fetch_root_key: bool,
 ) -> AnyhowResult {
+    message.validate_request_status()?;
     send(&message.ingress, opts).await?;
     if opts.sending_opts.dry_run {
         return Ok(());
