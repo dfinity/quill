@@ -3,8 +3,8 @@ use std::io::Write;
 use tempfile::NamedTempFile;
 
 use crate::{
-    escape_p, ledger_compatible, quill, quill_authed, quill_query, quill_query_authed, quill_send,
-    quill_sns, OutputExt,
+    escape_p, ledger_compatible, quill, quill_authed, quill_command, quill_query,
+    quill_query_authed, quill_send, quill_sns, OutputExt,
 };
 
 // Uncomment tests on next ledger app update
@@ -228,6 +228,46 @@ fn transfer() {
 fn transfer_icrc1() {
     quill_send("transfer bz3ru-7uwvd-5yubs-mc75n-pbtpy-rz4bh-detlt-qmrls-sprg2-g7vmz-mqe-ce6fvoi.1 --amount 12")
         .diff("transfer/icrc1.txt");
+}
+
+/// A file whose second message carries the first message's status query must be rejected
+/// before anything is sent, not after the first message has gone out.
+#[test]
+fn send_rejects_crossed_request_status_before_sending() {
+    let sign = |amount: &str| -> serde_json::Value {
+        let out = quill_authed(&format!(
+            "transfer 345f723e9e619934daac6ae0f4be13a7b0ba57d6a608e511a00fd0ded5866752 --amount {amount}"
+        ));
+        out.assert_success();
+        let mut msgs: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(msgs.len(), 1);
+        msgs.remove(0)
+    };
+    let a = sign("10");
+    let b = sign("1");
+    let crossed = serde_json::json!([
+        b,
+        { "ingress": a["ingress"], "request_status": b["request_status"] },
+    ]);
+
+    let mut send = quill_command()
+        .args(["send", "--dry-run", "-y", "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    send.stdin
+        .take()
+        .unwrap()
+        .write_all(crossed.to_string().as_bytes())
+        .unwrap();
+    let out = send.wait_with_output().unwrap();
+
+    assert!(!out.status.success(), "crossed request status accepted");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Message 2 of 2"), "{stderr}");
+    assert!(stderr.contains("tampered"), "{stderr}");
+    assert!(!stdout.contains("Sending message"), "{stdout}");
 }
 
 #[test]
