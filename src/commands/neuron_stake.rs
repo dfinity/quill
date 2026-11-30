@@ -10,12 +10,14 @@ use anyhow::anyhow;
 use candid::{Encode, Principal};
 use clap::Parser;
 use ic_nns_constants::GOVERNANCE_CANISTER_ID;
-use ic_nns_governance::pb::v1::{
+// Use the public API types (which match governance.did), not the internal
+// `ic_nns_governance::pb` types; see `neuron_manage.rs`.
+use ic_nns_governance_api::{
     manage_neuron::{
         claim_or_refresh::{By, MemoAndController},
-        ClaimOrRefresh, Command,
+        ClaimOrRefresh,
     },
-    ManageNeuron,
+    ManageNeuronCommandRequest as Command, ManageNeuronRequest as ManageNeuron,
 };
 use icp_ledger::{AccountIdentifier, Subaccount, Tokens};
 use sha2::{Digest, Sha256};
