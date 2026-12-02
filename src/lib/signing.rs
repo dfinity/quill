@@ -2,11 +2,12 @@ use crate::lib::get_idl_string;
 use crate::lib::{AnyhowResult, AuthInfo};
 use anyhow::{anyhow, bail, Context};
 use candid::Principal;
-use ic_agent::agent::UpdateBuilder;
+use ic_agent::agent::{Envelope, EnvelopeContent, UpdateBuilder};
 use ic_agent::RequestId;
 use serde::{Deserialize, Serialize};
 use serde_cbor::Value;
 use std::convert::TryFrom;
+use std::str::FromStr;
 use std::time::Duration;
 
 #[cfg(feature = "ledger")]
@@ -93,6 +94,70 @@ impl Ingress {
             }
         }
         Err(anyhow!("Invalid cbor content"))
+    }
+}
+
+impl IngressWithRequestId {
+    /// Checks that `request_status` polls the very request in `ingress`.
+    ///
+    /// The two parts are serialized independently and the JSON wrapper is not signed, so a
+    /// genuine `request_status` from another signed message could otherwise be paired with
+    /// this ingress, making `send` report the other request's outcome as this one's.
+    /// The request ID is recomputed from the signed ingress content and compared with both
+    /// the plaintext `request_id` and the path covered by the signed `read_state` envelope.
+    pub fn validate_request_status(&self) -> AnyhowResult<()> {
+        const TAMPERED: &str = "The message file may have been tampered with.";
+        let ingress = hex::decode(&self.ingress.content)
+            .context("Unable to decode message content (should be hexadecimal encoded)")?;
+        let ingress: Envelope = serde_cbor::from_slice(&ingress)
+            .context("Invalid cbor data in the content of the message.")?;
+        let EnvelopeContent::Call { canister_id, .. } = ingress.content.as_ref() else {
+            bail!(
+                "The message is accompanied by a request status query but is not an update \
+                 call. {TAMPERED}"
+            );
+        };
+        let request_id = ingress.content.to_request_id();
+
+        if let Some(claimed) = &self.ingress.request_id {
+            let claimed = RequestId::from_str(claimed).context("Invalid ingress request_id")?;
+            if claimed != request_id {
+                bail!("The ingress request_id does not match its signed content. {TAMPERED}");
+            }
+        }
+        let status_request_id = RequestId::from_str(&self.request_status.request_id)
+            .context("Invalid request_status request_id")?;
+        if status_request_id != request_id {
+            bail!(
+                "The request status query is for request 0x{}, not for the signed message's \
+                 request 0x{}. {TAMPERED}",
+                String::from(status_request_id),
+                String::from(request_id),
+            );
+        }
+        let status_canister_id = Principal::from_text(&self.request_status.canister_id)
+            .context("Invalid request_status canister_id")?;
+        if status_canister_id != *canister_id {
+            bail!(
+                "The request status query targets canister {status_canister_id}, but the signed \
+                 message calls {canister_id}. {TAMPERED}"
+            );
+        }
+
+        let status = hex::decode(&self.request_status.content)
+            .context("Unable to decode request status content (should be hexadecimal encoded)")?;
+        let status: Envelope = serde_cbor::from_slice(&status)
+            .context("Invalid cbor data in the request status query.")?;
+        let EnvelopeContent::ReadState { paths, .. } = status.content.as_ref() else {
+            bail!("The request status query is not a read_state request. {TAMPERED}");
+        };
+        if *paths != [vec!["request_status".into(), request_id.to_vec().into()]] {
+            bail!(
+                "The signed request status query does not read the signed message's request \
+                 status. {TAMPERED}"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -379,5 +444,67 @@ mod tests {
             Some(ROLE_SNS_GOVERNANCE),
         );
         assert!(msg.parse().is_ok());
+    }
+
+    fn signed_transfer(amount: u64) -> IngressWithRequestId {
+        sign_ingress_with_request_status_query(
+            &AuthInfo::NoAuth,
+            crate::lib::ledger_canister_id(),
+            crate::lib::ROLE_NNS_LEDGER,
+            "transfer",
+            Encode!(&amount).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn assert_tampered(msg: &IngressWithRequestId) {
+        let err = msg
+            .validate_request_status()
+            .expect_err("mismatched request status accepted");
+        assert!(err.to_string().contains("tampered"), "{err}");
+    }
+
+    #[test]
+    fn honest_request_status_is_accepted() {
+        signed_transfer(10).validate_request_status().unwrap();
+    }
+
+    /// Pairing one message's ingress with another message's genuine request status
+    /// would make `send` report the other request's outcome.
+    #[test]
+    fn crossed_request_status_is_rejected() {
+        let a = signed_transfer(10);
+        let b = signed_transfer(1);
+        assert_tampered(&IngressWithRequestId {
+            ingress: a.ingress,
+            request_status: b.request_status,
+        });
+    }
+
+    /// The plaintext request_id must agree with the path in the signed read_state envelope.
+    #[test]
+    fn relabeled_request_status_is_rejected() {
+        let a = signed_transfer(10);
+        let b = signed_transfer(1);
+        let mut request_status = b.request_status;
+        request_status.request_id = a.request_status.request_id;
+        assert_tampered(&IngressWithRequestId {
+            ingress: a.ingress,
+            request_status,
+        });
+    }
+
+    #[test]
+    fn request_status_canister_mismatch_is_rejected() {
+        let mut msg = signed_transfer(10);
+        msg.request_status.canister_id = crate::lib::governance_canister_id().to_string();
+        assert_tampered(&msg);
+    }
+
+    #[test]
+    fn ingress_request_id_mismatch_is_rejected() {
+        let mut msg = signed_transfer(10);
+        msg.ingress.request_id = Some(signed_transfer(1).request_status.request_id);
+        assert_tampered(&msg);
     }
 }
