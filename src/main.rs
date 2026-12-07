@@ -101,7 +101,20 @@ struct GlobalOpts {
     fetch_root_key: bool,
 }
 
-fn main() -> AnyhowResult {
+fn main() {
+    // Errors can carry text chosen by a canister (e.g. a reject message), so they are
+    // escaped like any other third-party text before reaching the terminal. Otherwise
+    // this matches the default `Termination` output for an `Err` returned from `main`.
+    if let Err(e) = run() {
+        eprintln!(
+            "Error: {}",
+            lib::format::escape_terminal_text(&format!("{e:?}"))
+        );
+        std::process::exit(1);
+    }
+}
+
+fn run() -> AnyhowResult {
     let opts = CliOpts::parse();
     let qr = opts.global_opts.qr;
     let fetch_root_key = opts.global_opts.fetch_root_key;

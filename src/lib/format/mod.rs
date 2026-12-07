@@ -55,6 +55,17 @@ impl askama::filters::Escaper for TerminalText {
     }
 }
 
+/// Escapes `s` like [`TerminalText`] does for templates, for third-party text that is
+/// printed outside a template, such as a canister's reject message or an error from it.
+pub fn escape_terminal_text(s: &str) -> String {
+    use askama::filters::Escaper;
+    let mut out = String::with_capacity(s.len());
+    TerminalText
+        .write_escaped_str(&mut out, s)
+        .expect("writing to a String cannot fail");
+    out
+}
+
 pub fn format_datetime(datetime: DateTime<Utc>) -> String {
     format!("{} UTC", datetime.format("%b %d %Y %X"))
 }

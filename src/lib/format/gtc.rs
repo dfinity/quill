@@ -16,7 +16,7 @@ pub fn format_claim_neurons(blob: &[u8]) -> AnyhowResult<String> {
             ids: ids.iter().map(|id| id.id).collect(),
         }
         .render()?,
-        Err(e) => format!("NNS error: {e}"),
+        Err(e) => format!("NNS error: {}", super::escape_terminal_text(&e)),
     };
     Ok(fmt)
 }

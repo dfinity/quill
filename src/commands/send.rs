@@ -1,4 +1,5 @@
 use crate::commands::request_status;
+use crate::lib::format::escape_terminal_text;
 use crate::lib::get_idl_string;
 use crate::lib::{
     get_ic_url, read_from_file,
@@ -105,7 +106,7 @@ async fn submit_ingress_and_check_status(
     .await
     {
         Ok(result) => println!("{}", result.trim()),
-        Err(err) => println!("{err}"),
+        Err(err) => println!("{}", escape_terminal_text(&err.to_string())),
     };
     Ok(())
 }
@@ -118,7 +119,7 @@ async fn send(message: &Ingress, opts: &SendOpts) -> AnyhowResult {
     println!("  Call type:   {call_type}");
     println!("  Sender:      {sender}");
     println!("  Canister id: {canister_id}");
-    println!("  Method name: {method_name}");
+    println!("  Method name: {}", escape_terminal_text(&method_name));
     println!("  Arguments:   {args}");
 
     if opts.sending_opts.dry_run {
@@ -150,7 +151,8 @@ async fn send(message: &Ingress, opts: &SendOpts) -> AnyhowResult {
                 Ok(bytes) => get_idl_string(&bytes, canister_id, &role, &method_name, "rets")?,
                 Err(AgentError::UncertifiedReject(resp)) => format!(
                     "Rejected (code {:?}): {}",
-                    resp.reject_code, resp.reject_message,
+                    resp.reject_code,
+                    escape_terminal_text(&resp.reject_message),
                 ),
                 Err(e) => bail!(e),
             };

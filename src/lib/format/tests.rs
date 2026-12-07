@@ -500,3 +500,34 @@ fn guest_launch_measurement_metadata_is_displayed() {
         assert!(fmt.lines().any(|l| l.trim() == line), "{line}\n{fmt}");
     }
 }
+
+#[test]
+fn escape_terminal_text_matches_the_template_escaper() {
+    assert_eq!(
+        super::escape_terminal_text("a\x1b[2J\x1b]52;c;AAAA\x07\r\u{9b}\u{202e}b\n\tc"),
+        r"a\u{1b}[2J\u{1b}]52;c;AAAA\u{7}\u{d}\u{9b}\u{202e}b".to_string() + "\n\tc"
+    );
+    assert_eq!(super::escape_terminal_text("Grüße, 世界"), "Grüße, 世界");
+}
+
+/// Error text returned by a canister is printed outside the templates and must be
+/// escaped there too.
+#[test]
+fn governance_errors_cannot_drive_the_terminal() {
+    let evil = "bad\x1b[2J\u{202e}";
+    let escaped = r"bad\u{1b}[2J\u{202e}";
+
+    let gtc = super::gtc::format_claim_neurons(
+        &Encode!(&Err::<Vec<NeuronId>, String>(evil.into())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(gtc, format!("NNS error: {escaped}"));
+
+    let nns = super::nns_governance::display_governance_error(
+        ic_nns_governance::pb::v1::GovernanceError {
+            error_message: evil.into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(nns, format!("NNS error: {escaped}"));
+}

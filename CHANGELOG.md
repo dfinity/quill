@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Human-readable output now also escapes control characters (and Unicode bidi overrides) in text printed outside the display templates: reject messages from canisters, NNS and GTC error messages, the method name shown by `send` before sending, and errors reported when a command fails.
+
 ## [0.5.9] - 2026-11-30
 
 - `send` now checks that each message's request status query is for the signed request it accompanies, and refuses the whole file otherwise. Previously a tampered file could pair a message with the status query of another signed message, making `send` report that other request's outcome.
