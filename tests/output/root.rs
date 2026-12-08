@@ -280,3 +280,56 @@ fn ledger_fail_early() {
     quill("neuron-manage 1 --ledger --disburse-maturity")
         .diff_err("ledger_incompatible/by_flag.txt");
 }
+
+/// The method name of a message is shown for review before it is sent. A tampered file
+/// must not be able to use it to drive the terminal, e.g. to clear the screen.
+#[test]
+fn send_escapes_method_name() {
+    let out = quill_authed(
+        "transfer 345f723e9e619934daac6ae0f4be13a7b0ba57d6a608e511a00fd0ded5866752 --amount 1",
+    );
+    out.assert_success();
+    let msgs: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let mut ingress = msgs[0]["ingress"].clone();
+
+    let content = hex::decode(ingress["content"].as_str().unwrap()).unwrap();
+    let mut envelope: serde_cbor::Value = serde_cbor::from_slice(&content).unwrap();
+    let serde_cbor::Value::Map(envelope_map) = &mut envelope else {
+        panic!("envelope is not a map")
+    };
+    let Some(serde_cbor::Value::Map(content_map)) =
+        envelope_map.get_mut(&serde_cbor::Value::Text("content".into()))
+    else {
+        panic!("envelope has no content map")
+    };
+    content_map.insert(
+        serde_cbor::Value::Text("method_name".into()),
+        serde_cbor::Value::Text("m\x1b[2J\x1b]52;c;AAAA\x07\r\u{202e}x".into()),
+    );
+    ingress["content"] = hex::encode(serde_cbor::to_vec(&envelope).unwrap()).into();
+
+    let mut send = quill_command()
+        .args(["send", "--dry-run", "-y", "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    send.stdin
+        .take()
+        .unwrap()
+        .write_all(ingress.to_string().as_bytes())
+        .unwrap();
+    let out = send.wait_with_output().unwrap();
+    out.assert_success();
+
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !stdout
+            .chars()
+            .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+        "{stdout:?}"
+    );
+    assert!(
+        stdout.contains(r"Method name: m\u{1b}[2J\u{1b}]52;c;AAAA\u{7}\u{d}\u{202e}x"),
+        "{stdout}"
+    );
+}

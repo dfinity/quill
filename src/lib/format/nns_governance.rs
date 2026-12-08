@@ -274,11 +274,14 @@ pub fn display_claim_or_refresh_neuron_from_account(blob: &[u8]) -> AnyhowResult
 }
 
 pub fn display_governance_error(err: GovernanceError) -> String {
-    format!("NNS error: {}", err.error_message)
+    format!(
+        "NNS error: {}",
+        super::escape_terminal_text(&err.error_message)
+    )
 }
 
 fn map_governance_error<T>(res: Result<T, GovernanceError>) -> AnyhowResult<T> {
-    res.map_err(|e| anyhow!(e.error_message))
+    res.map_err(|e| anyhow!(super::escape_terminal_text(&e.error_message)))
 }
 
 /// The ids of the node providers being rewarded, skipping any reward whose provider
